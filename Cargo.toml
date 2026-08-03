@@ -18,3 +18,6 @@ lto = true
 codegen-units = 1
 opt-level = "s"
 strip = true
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false
