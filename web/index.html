@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="브라우저에서 바로 사용하는 AI 도트 이미지 보정 도구">
+  <meta name="color-scheme" content="dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>PixelMender · AI 도트 이미지 보정</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <main class="shell" id="app" data-busy="false">
+    <header class="hero">
+      <h1>Pixel<span>Mender</span></h1>
+      <p>흐트러진 AI 도트를 깔끔한 픽셀 아트로 정리하세요.</p>
+    </header>
+
+    <section class="workspace" aria-label="입력과 결과 비교">
+      <article class="card preview-card">
+        <div class="card-head"><h2>입력 이미지</h2><span class="meta" id="inputMeta">선택되지 않음</span></div>
+        <div class="stage">
+          <div class="dropzone" id="dropzone" role="button" tabindex="0" data-drag="false">
+            <div id="dropPrompt">
+              <div class="drop-icon">＋</div>
+              <strong>이미지를 여기에 놓으세요</strong>
+              <span>또는 클릭해서 파일 선택</span>
+              <small>PNG · JPG / 최대 20MB · 4096×4096<br>클립보드 이미지는 Ctrl+V</small>
+            </div>
+          </div>
+          <img id="inputImage" alt="입력 이미지" hidden>
+        </div>
+        <input type="file" id="imageInput" accept="image/png,image/jpeg" hidden>
+      </article>
+
+      <article class="card preview-card">
+        <div class="card-head"><h2>보정 결과</h2><span class="meta" id="outputMeta">아직 생성되지 않음</span></div>
+        <div class="stage">
+          <div class="empty" id="outputPrompt">이미지를 넣고 빠른 설정을 고른 뒤<br><strong>도트 보정 실행</strong>을 누르세요.</div>
+          <img id="outputImage" alt="보정 결과" hidden>
+        </div>
+        <div class="result-actions"><a class="button" id="downloadButton" download="pixelmender.png" hidden>PNG 다운로드</a></div>
+      </article>
+    </section>
+
+    <section class="card settings">
+      <div class="settings-head">
+        <div><h2>보정 설정</h2><p>잘 모르겠다면 먼저 <b>기본</b>으로 실행해보세요.</p></div>
+        <button class="text-button" type="button" id="resetAll">설정 초기화</button>
+      </div>
+
+      <div class="quick-settings" aria-labelledby="quickTitle">
+        <div class="section-label" id="quickTitle">빠른 설정</div>
+        <div class="preset-list">
+          <button class="preset" type="button" data-preset="auto"><strong>자동 복원</strong><span>이미 격자가 보이는 이미지</span></button>
+          <button class="preset" type="button" data-preset="scene"><strong>배경 포함 · 상세</strong><span>사진형 배경과 캐릭터 혼합</span></button>
+          <button class="preset" type="button" data-preset="balanced"><strong>균형 정리</strong><span>약 192칸 · 최대 64색</span></button>
+          <button class="preset" type="button" data-preset="sprite"><strong>작은 스프라이트</strong><span>약 64칸 · 최대 16색</span></button>
+        </div>
+      </div>
+
+      <div class="settings-grid">
+        <div class="field">
+          <div class="field-title"><label for="colorCount">색상 수</label><output id="colorOutput" for="colorRange">16색</output></div>
+          <p>0은 색상 제한을 최소화해 원본 색감을 최대한 유지합니다. 64색을 넘기면 처리가 느려질 수 있습니다.</p>
+          <div class="control"><input id="colorRange" type="range" min="0" max="256" value="16"><input id="colorCount" type="number" min="0" max="256" value="16" aria-label="색상 수 직접 입력"></div>
+        </div>
+        <div class="field">
+          <div class="field-title"><label for="pixelSize">원본 도트 크기</label><output id="pixelOutput" for="pixelRange">자동</output></div>
+          <p>자동 감지가 어긋날 때만 원본에서 도트 한 칸의 폭을 직접 지정하세요.</p>
+          <div class="control"><input id="pixelRange" type="range" min="0" max="64" value="0"><input id="pixelSize" type="number" min="0" max="2048" value="0" aria-label="원본 도트 크기 직접 입력"></div>
+        </div>
+        <div class="field output-size-field">
+          <div class="field-title"><label for="outputScale">저장 해상도</label><output id="resolutionState">자동 감지 후 확정</output></div>
+          <p>보정 엔진은 먼저 실제 도트 격자 크기를 찾습니다. 저장할 때는 그 결과를 최근접 방식으로 정수 배 확대합니다.</p>
+          <div class="output-size-control">
+            <select id="outputScale">
+              <option value="fit">원본과 비슷한 크기 (권장)</option>
+              <option value="1">실제 도트 크기 · 1배</option>
+              <option value="2">2배</option>
+              <option value="4">4배</option>
+              <option value="8">8배</option>
+              <option value="16">16배</option>
+            </select>
+            <div class="resolution-hint" id="resolutionHint">이미지를 선택하면 예상 결과 크기를 안내합니다.</div>
+          </div>
+        </div>
+      </div>
+
+      <details class="advanced-settings" id="advancedSettings">
+        <summary><span>고급 설정</span><small>격자 감지와 색상 처리 세부 조절</small></summary>
+        <div class="advanced-intro">빠른 설정을 선택하면 아래 값도 함께 바뀝니다. 자동 감지가 잘못될 때만 직접 조절하는 것을 권장합니다.</div>
+        <div class="advanced-grid">
+          <label class="mini-field" for="peakThreshold"><span>선 검출 기준</span><small>낮을수록 약한 경계까지 격자 후보로 봅니다.</small><input id="peakThreshold" type="number" min="0.01" max="1" step="0.01" value="0.2"></label>
+          <label class="mini-field" for="peakDistance"><span>후보선 최소 간격</span><small>가까운 선 후보를 합칠 최소 거리입니다.</small><input id="peakDistance" type="number" min="1" max="64" step="1" value="4"></label>
+          <label class="mini-field" for="searchWindowRatio"><span>격자 탐색 범위</span><small>예상 위치 주변을 탐색하는 범위 비율입니다.</small><input id="searchWindowRatio" type="number" min="0.05" max="1" step="0.05" value="0.35"></label>
+          <label class="mini-field" for="minSearchWindow"><span>최소 탐색 폭</span><small>작은 이미지에서 확보할 최소 탐색 픽셀입니다.</small><input id="minSearchWindow" type="number" min="0.5" max="32" step="0.5" value="2"></label>
+          <label class="mini-field" for="strengthThreshold"><span>선 추적 강도</span><small>낮을수록 약한 선도 따라가며 적극적으로 정리합니다.</small><input id="strengthThreshold" type="number" min="0.05" max="2" step="0.05" value="0.5"></label>
+          <label class="mini-field" for="minCuts"><span>최소 격자 분할</span><small>각 축에서 확보해야 하는 최소 칸 수입니다.</small><input id="minCuts" type="number" min="2" max="64" step="1" value="4"></label>
+          <label class="mini-field" for="fallbackSegments"><span>감지 실패 시 칸 수</span><small>격자를 못 찾았을 때 가정할 목표 분할 수입니다.</small><input id="fallbackSegments" type="number" min="2" max="512" step="1" value="64"></label>
+          <label class="mini-field" for="maxStepRatio"><span>도트 불균일 허용</span><small>높을수록 크기가 다른 도트 간격을 허용합니다.</small><input id="maxStepRatio" type="number" min="1" max="10" step="0.1" value="1.8"></label>
+          <label class="mini-field" for="maxIterations"><span>색상 정리 정밀도</span><small>높을수록 색상 군집을 더 오래 다듬습니다.</small><input id="maxIterations" type="number" min="1" max="50" step="1" value="15"></label>
+          <label class="mini-field" for="uniformGrid"><span>격자 비율 보호</span><small>가로·세로 칸 수가 어긋나 이미지가 찌그러지는 것을 방지합니다.</small><select id="uniformGrid"><option value="1">보호함 (권장)</option><option value="0">탄력 격자</option></select></label>
+        </div>
+      </details>
+
+      <div class="palette-section">
+        <div class="palette-heading">
+          <div><div class="section-label">색상 팔레트</div><p>자동으로 정리하거나 원하는 색만 사용하도록 제한할 수 있습니다.</p></div>
+          <div class="mode-switch" role="group" aria-label="팔레트 방식">
+            <button type="button" data-palette-mode="auto">자동</button>
+            <button type="button" data-palette-mode="custom">사용자 팔레트</button>
+          </div>
+        </div>
+
+        <div class="custom-palette" id="customPalette" hidden>
+          <div class="palette-tools">
+            <div>
+              <span class="tool-label">바로 선택</span>
+              <div class="compact-buttons">
+                <button type="button" data-builtin-palette="mono">흑백</button>
+                <button type="button" data-builtin-palette="gameboy">게임보이풍</button>
+                <button type="button" data-builtin-palette="warm">따뜻한 8색</button>
+                <button type="button" data-builtin-palette="cool">차가운 8색</button>
+              </div>
+            </div>
+            <div>
+              <span class="tool-label">이미지에서 가져오기</span>
+              <div class="compact-buttons">
+                <button type="button" id="extractPalette">입력 이미지 색상 추출</button>
+                <button type="button" id="paletteButton">팔레트 PNG 불러오기</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="palette-editor">
+            <div class="color-adder">
+              <input type="color" id="colorPicker" value="#ff8a29" aria-label="추가할 색상">
+              <button type="button" id="addColor">색상 추가</button>
+              <button class="text-button danger" type="button" id="clearPalette">모두 지우기</button>
+            </div>
+            <div class="palette-summary"><strong id="paletteMeta">색상을 선택해주세요</strong><span>색을 누르면 제거됩니다.</span></div>
+            <div class="swatches" id="palettePreview" aria-label="팔레트 미리보기"></div>
+          </div>
+
+          <details class="hex-details">
+            <summary>HEX 값으로 직접 편집</summary>
+            <textarea id="paletteHex" spellcheck="false" aria-label="HEX 팔레트 값" placeholder="0d2b45, 203c56, 544e68, 8d697a"></textarea>
+          </details>
+          <input type="file" id="paletteInput" accept="image/png" hidden>
+        </div>
+      </div>
+
+      <div class="actions">
+        <div class="spinner" aria-hidden="true"></div>
+        <div id="status">이미지를 선택하면 실행할 수 있습니다.</div>
+        <button class="primary" type="button" id="runButton" disabled>도트 보정 실행</button>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
